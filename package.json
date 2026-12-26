@@ -1,0 +1,75 @@
+{
+  "name": "fntune-rust",
+  "version": "0.1.0",
+  "description": "FNTune Rust — графика, профили, сборки и параметры запуска Rust для Windows",
+  "main": "electron/main.cjs",
+  "author": "FNTune",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3007",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "start": "electron .",
+    "icon": "node scripts/make-icon.mjs",
+    "smoke": "node scripts/smoke-backend.cjs",
+    "package": "npm run icon && npm run build && electron-builder --win --x64 --dir --publish never -c.win.signAndEditExecutable=false && node scripts/make-portable.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.2.5",
+    "@fontsource-variable/unbounded": "^5.2.5",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "electron-updater": "^6.6.2"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  },
+  "build": {
+    "appId": "dev.fntune.rust",
+    "productName": "FNTune Rust",
+    "copyright": "FNTune",
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "shared/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "FNTune-Rust-${version}-win-x64-portable.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "sashaster-cmd",
+        "repo": "FNTune-Rust",
+        "releaseType": "release",
+        "channel": "latest"
+      }
+    ]
+  },
+  "allowScripts": {
+    "electron@35.7.5": true,
+    "esbuild@0.25.12": true
+  }
+}

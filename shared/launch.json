@@ -1,0 +1,35 @@
+{
+  "flags": [
+    {"flag": "+fps.limit 141", "kind": "works", "branch": "both", "note": "Консольная команда с плюсом. 0 — без лимита. Ставь на 3–5 меньше герцовки."},
+    {"flag": "-screen-width 1920", "kind": "works", "branch": "both", "note": "Ширина окна. Вместе с -screen-height."},
+    {"flag": "-screen-height 1080", "kind": "works", "branch": "both", "note": "Высота окна."},
+    {"flag": "-screen-fullscreen 1", "kind": "works", "branch": "both", "note": "1 — полный экран, 0 — окно."},
+    {"flag": "-window-mode borderless", "kind": "works", "branch": "both", "note": "Оконный без рамки. Facepunch оставил этот режим. Эксклюзивный полный экран убрали в 2023."},
+    {"flag": "-monitor 2", "kind": "works", "branch": "both", "note": "Номер монитора для игры. Вернулся в сборке 22 декабря."},
+    {"flag": "-force-d3d11", "kind": "works", "branch": "unity", "note": "Выбор DirectX 11 в Unity-версии. Какой быстрее — неизвестно, проверяй замером."},
+    {"flag": "-force-d3d12", "kind": "works", "branch": "unity", "note": "Выбор DirectX 12 в Unity-версии. Проверяй замером."},
+    {"flag": "-cpu_priority high", "kind": "works", "branch": "unity", "note": "Команда Facepunch: поднять приоритет процесса Rust. Эффект проверяй замером."},
+    {"flag": "-cpu_affinity 0-15", "kind": "works", "branch": "unity", "note": "Привязать Rust к ядрам (пример для Ryzen 9 7950X3D — ядра с 3D V-Cache). На обычном CPU не помогает."},
+    {"flag": "-gc.buffer 4096", "kind": "works", "branch": "unity", "note": "Размер буфера сборки мусора Unity. В новом движке не действует."},
+    {"flag": "-high", "kind": "myth", "branch": "both", "note": "Добавлено по твоей просьбе. Ни Unity, ни Facepunch его не документируют — скорее всего, ничего не даёт. Вреда обычно нет. Приоритет лучше задаёт -cpu_priority high."},
+    {"flag": "--vsync off", "kind": "new", "branch": "new-engine", "note": "Новый движок: VSync выкл на старте. Потом решает настройка в меню."},
+    {"flag": "--window 1920x1080", "kind": "new", "branch": "new-engine", "note": "Новый движок: запуск в окне заданного размера."},
+    {"flag": "--maximized", "kind": "new", "branch": "new-engine", "note": "Новый движок: запуск в развёрнутом окне."},
+    {"flag": "--screen-settings fixed", "kind": "new", "branch": "new-engine", "note": "Новый движок: зафиксировать разрешение, режим экрана и VSync на момент старта."},
+    {"flag": "--user-data \"D:\\RustData\"", "kind": "new", "branch": "new-engine", "note": "Новый движок: перенести логи и сохранения в другую папку."},
+    {"flag": "-force-vulkan", "kind": "removed", "branch": "both", "note": "Удалён в 2019. В Unity-версии Vulkan не вернули. В новом движке Vulkan выбирать флагом не нужно."},
+    {"flag": "-window-mode exclusive", "kind": "myth", "branch": "both", "note": "Эксклюзивный полный экран убрали в 2023: он работал медленнее borderless. В новом движке не читается."},
+    {"flag": "-maxMem 16384", "kind": "myth", "branch": "both", "note": "Не аргумент Unity и не команда Facepunch. Ничего не делает."},
+    {"flag": "-malloc=system", "kind": "myth", "branch": "both", "note": "Миф из старых гайдов. Ничего не делает."},
+    {"flag": "-cpuCount 8", "kind": "myth", "branch": "both", "note": "Не аргумент Unity. Ничего не делает."},
+    {"flag": "-exThreads 7", "kind": "myth", "branch": "both", "note": "Не аргумент Unity для Rust. Ничего не делает."},
+    {"flag": "-nolog", "kind": "myth", "branch": "both", "note": "Игра всё равно пишет лог. Без лога труднее понять причину краша."}
+  ],
+  "presets": [
+    {"id": "clean", "name": "Чистый", "branch": "both", "options": "+fps.limit 141", "note": "Только лимит FPS. Подставь свою герцовку минус 3–5."},
+    {"id": "unity-cpu", "name": "Unity — приоритет CPU", "branch": "unity", "options": "-cpu_priority high -high -window-mode borderless", "note": "Приоритет процесса, -high (по просьбе) и borderless."},
+    {"id": "unity-window", "name": "Unity — окно 1080p", "branch": "unity", "options": "-screen-width 1920 -screen-height 1080 -screen-fullscreen 0 -window-mode borderless", "note": "Оконный режим 1920×1080."},
+    {"id": "new-engine", "name": "New engine — старт", "branch": "new-engine", "options": "--vsync off --screen-settings fixed +fps.limit 141", "note": "VSync выкл, настройки экрана зафиксированы, лимит FPS."},
+    {"id": "empty", "name": "Пусто", "branch": "both", "options": "", "note": "Убрать все параметры запуска."}
+  ]
+}
