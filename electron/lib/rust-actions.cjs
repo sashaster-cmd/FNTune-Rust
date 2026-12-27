@@ -3,6 +3,7 @@ const catalog = require('./catalog.cjs');
 const systemLib = require('./system.cjs');
 const { RustLocator } = require('./rust-path.cjs');
 const { CfgService, ClientCfg, hashText } = require('./rust-cfg.cjs');
+const { WinTweaks } = require('./win-tweaks.cjs');
 
 const BRANCH_LABEL = { unity: 'обычный Rust (Unity)', 'new-engine': 'бета new-engine' };
 
@@ -12,6 +13,7 @@ class RustApp {
     this.store = store;
     this.locator = options.locator || new RustLocator();
     this.cfg = new CfgService(store);
+    this.winTweaks = options.winTweaks || new WinTweaks(store, options.winOptions || {});
     this.version = options.version || '0.1.0';
   }
 
@@ -180,44 +182,66 @@ class RustApp {
     });
   }
 
-  rollback(target = {}) {
-    let active = this.store.loadJournal().filter((j) => j.status === 'active' && j.key === 'rust-cfg');
+  async rollback(target = {}) {
+    let active = this.store.loadJournal().filter((j) => j.status === 'active');
     if (target.all) {
       active = active.sort((a, b) => b.updatedAt - a.updatedAt);
     } else if (target.id) {
       active = active.filter((j) => j.id === target.id);
-    } else {
-      active = active.slice(0, 1);
+    } else if (target.key) {
+      active = active.filter((j) => j.key === target.key);
     }
-    if (!active.length) return { ok: false, message: 'Нет активных изменений для возврата.' };
-    if (this.cfg.isRunning()) {
+    const cfgEntries = active.filter((j) => j.key === 'rust-cfg').slice(0, 1);
+    const tweakEntries = active.filter((j) => String(j.key).startsWith('tweak:'));
+    const entries = target.all ? active : [...cfgEntries, ...tweakEntries];
+    if (!entries.length) return { ok: false, message: 'Нет активных изменений для возврата.' };
+    if (cfgEntries.length && this.cfg.isRunning()) {
       return { ok: false, message: 'Rust запущен. Закрой игру, потом возвращай настройки.' };
     }
     let restored = 0;
-    for (const entry of active) {
+    let cfgRestored = false;
+    for (const entry of entries) {
       try {
-        this.cfg.restore(entry);
-        this.store.markReverted(entry.id);
+        if (entry.key === 'rust-cfg') {
+          this.cfg.restore(entry);
+          this.store.markReverted(entry.id);
+          cfgRestored = true;
+        } else if (String(entry.key).startsWith('tweak:')) {
+          await this.winTweaks.undoEntry(entry);
+        } else {
+          continue;
+        }
         restored += 1;
       } catch (error) {
         return {
           ok: false,
-          message: error.message,
+          message: `Возвращено ${restored} из ${entries.length}. Ошибка: ${error.message}`,
           state: this.store.loadState(),
           journal: this.store.loadJournal(),
         };
       }
     }
     const stillActive = this.store.getActive('rust-cfg');
-    const state = this.store.saveStatePatch({ lastApplied: stillActive ? this.store.loadState().lastApplied : null });
+    const state = cfgRestored || !stillActive
+      ? this.store.saveStatePatch({ lastApplied: stillActive ? this.store.loadState().lastApplied : null })
+      : this.store.loadState();
+    let message;
+    if (target.all) message = `Все изменения возвращены: ${restored}.`;
+    else if (entries.length === 1) message = `Возвращено: ${entries[0].title}.`;
+    else message = `Возвращено записей: ${restored}.`;
+    if (!target.all && stillActive) message += ' Остались более старые изменения client.cfg.';
     return {
       ok: true,
-      message: stillActive
-        ? `Возвращено записей: ${restored}. Остались более старые изменения.`
-        : `client.cfg возвращён к исходному состоянию (записей: ${restored}).`,
+      message,
       state,
       journal: this.store.loadJournal(),
     };
+  }
+
+  async applyTweaks(ids, source = 'windows') {
+    const state = this.store.loadState();
+    const rust = this.locator.detect(state.rust);
+    return this.winTweaks.applyTweaks(ids, source, { exePath: rust.exePath });
   }
 
   backupNow() {
@@ -263,6 +287,8 @@ class RustApp {
       hash,
       resetDetected,
       suggestedProfile: catalog.suggestProfile({ gpu: system.gpu, vramMb: system.vramMb, branch: rust.branch }),
+      tweaks: this.winTweaks.listWithState(),
+      tweaksAvailable: this.winTweaks.available(),
       version: this.version,
     };
   }

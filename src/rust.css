@@ -626,8 +626,147 @@ button.rchip:hover {
   margin: 0;
 }
 
+/* Windows: оптимизация и разгон */
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rtab-danger.is-active {
+  color: var(--danger);
+  border-color: rgba(255, 92, 108, 0.45);
+  background: rgba(255, 92, 108, 0.1);
+}
+.rtweaks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.rtweak {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.015));
+  min-width: 0;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.rtweak.is-selected {
+  border-color: rgba(255, 138, 61, 0.55);
+  background: linear-gradient(180deg, rgba(255, 138, 61, 0.1), rgba(255, 138, 61, 0.02));
+}
+.rtweak.is-active {
+  border-color: rgba(198, 255, 61, 0.35);
+}
+.rtweak.is-high.is-selected {
+  border-color: rgba(255, 92, 108, 0.55);
+  background: linear-gradient(180deg, rgba(255, 92, 108, 0.1), rgba(255, 92, 108, 0.02));
+}
+.rtweak-main {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  cursor: pointer;
+  min-width: 0;
+}
+.rtweak-main:has(input:disabled) {
+  cursor: default;
+}
+.rtcheck-box {
+  position: relative;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 7px;
+  border: 1.5px solid var(--line-strong, rgba(255, 255, 255, 0.2));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #12100c;
+  background: rgba(255, 255, 255, 0.03);
+}
+.rtcheck-box.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.rtcheck-box input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: inherit;
+}
+.rtweak-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.rtweak-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rtweak-title strong {
+  font-size: 15px;
+  color: var(--text);
+}
+.rtweak-what {
+  color: var(--text);
+  font-size: 13px;
+}
+.rtweak-what strong {
+  color: var(--muted);
+  font-weight: 600;
+}
+.rtweak-risk {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--warn);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.rtweak-risk svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+.rtweak-foot {
+  padding-left: 34px;
+}
+.rtweak-bar {
+  position: sticky;
+  bottom: 10px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: rgba(16, 14, 12, 0.92);
+  backdrop-filter: blur(10px);
+}
+.rtweak-bar .rmuted {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 @media (max-width: 1100px) {
   .rgrid-2 {
+    grid-template-columns: 1fr;
+  }
+  .rtweaks {
     grid-template-columns: 1fr;
   }
 }

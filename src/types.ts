@@ -1,4 +1,4 @@
-export type PageId = 'overview' | 'graphics' | 'builds' | 'launch' | 'history';
+export type PageId = 'overview' | 'graphics' | 'builds' | 'launch' | 'windows' | 'history';
 export type Branch = 'unity' | 'new-engine' | 'both';
 export type Goal = 'fps' | 'balanced' | 'visibility' | 'quality';
 export type NotifyKind = 'ok' | 'error' | 'info' | 'warning';
@@ -82,7 +82,24 @@ export interface SystemInfo {
   gpu: string;
   vramMb: number;
   ramGb: number;
+  plan: string;
   demoHost: boolean;
+}
+
+export interface Tweak {
+  id: string;
+  group: 'opt' | 'boost';
+  title: string;
+  short: string;
+  what: string;
+  effect: string;
+  risk: 'low' | 'medium' | 'high';
+  impact: 'low' | 'medium' | 'high';
+  riskText: string;
+  admin: boolean;
+  reboot: boolean;
+  tags: string[];
+  active: boolean;
 }
 
 export interface DiffRow {
@@ -132,6 +149,8 @@ export interface Bootstrap {
   hash: string;
   resetDetected: boolean;
   suggestedProfile: string;
+  tweaks: Tweak[];
+  tweaksAvailable: boolean;
   version: string;
 }
 
@@ -183,7 +202,8 @@ export interface FntuneApi {
   applyBuild(id: string): Promise<ActionResult>;
   applySettings(input: { settings: Record<string, string>; title?: string }): Promise<ActionResult>;
   importCfg(text: string): Promise<ActionResult>;
-  rollback(target: { id?: string; all?: boolean }): Promise<ActionResult>;
+  rollback(target: { id?: string; all?: boolean; key?: string }): Promise<ActionResult>;
+  applyTweaks(ids: string[], source?: string): Promise<ActionResult>;
   backupNow(): Promise<ActionResult>;
   listBackups(): Promise<unknown[]>;
   openCfgFolder(): Promise<ActionResult>;

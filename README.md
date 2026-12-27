@@ -3,6 +3,7 @@
 Настройка графики, профили, сборки ютуберов и параметры запуска для **Rust** на Windows 10/11.
 
 - Только `client.cfg`, белый список параметров, бэкап и откат в один клик.
+- Windows: оптимизация системы (план питания, приоритет, HAGS, Game Mode, Game DVR, полноэкранный режим) и отдельный разгон с рисками (питание, буст CPU, PCIe, USB).
 - Без читов, макросов, чтения памяти, DLL и Reshade.
 - Поддержка обычного Rust (Unity) и беты нового движка `new-engine`.
 
@@ -11,15 +12,15 @@
 ```bash
 npm install
 npm run typecheck
-npm run smoke       # 16 проверок бэкенда на фикстурах
+npm run smoke       # 21 проверка бэкенда на фикстурах и виртуальных reg.exe/powercfg
 npm run build
 npm run package     # портативный zip для Windows в release/
 ```
 
 ## Структура
 
-- `shared/` — белый список параметров, профили, сборки, параметры запуска.
-- `electron/lib/` — поиск Rust, парсер `client.cfg`, бэкапы, журнал, действия.
+- `shared/` — белый список параметров, профили, сборки, параметры запуска, твики Windows (`tweaks.json`).
+- `electron/lib/` — поиск Rust, парсер `client.cfg`, бэкапы, журнал, действия, `win-tweaks.cjs` (оптимизация и разгон Windows).
 - `src/` — интерфейс (React + Vite).
 - `scripts/smoke-backend.cjs` — smoke-тест бэкенда.
 - `scripts/publish-update.mjs` — публикация релиза на GitHub.

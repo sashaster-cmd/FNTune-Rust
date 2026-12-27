@@ -31,3 +31,15 @@ export const FLAG_KIND_LABEL: Record<string, string> = {
   myth: 'Миф',
   removed: 'Удалено',
 };
+
+export const RISK_LABEL: Record<string, string> = {
+  low: 'Низкий риск',
+  medium: 'Средний риск',
+  high: 'Высокий риск',
+};
+
+export const RISK_TONE: Record<string, 'ok' | 'warn' | 'danger'> = {
+  low: 'ok',
+  medium: 'warn',
+  high: 'danger',
+};

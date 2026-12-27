@@ -10,6 +10,7 @@ import type {
   JournalEntry,
   LaunchPreset,
   Profile,
+  Tweak,
   FntuneApi,
   PreviewResult,
   UpdaterStatus,
@@ -18,6 +19,7 @@ import convarsRaw from '../../shared/convars.json';
 import profilesRaw from '../../shared/profiles.json';
 import buildsRaw from '../../shared/builds.json';
 import launchRaw from '../../shared/launch.json';
+import tweaksRaw from '../../shared/tweaks.json';
 
 const STORAGE_KEY = 'fntune-rust:mock:v1';
 
@@ -140,6 +142,7 @@ const builds: Build[] = (buildsRaw as { cards: Array<Record<string, unknown>> })
 
 const flags = launchRaw.flags as Flag[];
 const launchPresets = launchRaw.presets as LaunchPreset[];
+const tweakDefs = tweaksRaw as Array<Omit<Tweak, 'active'>>;
 
 function normalizeValue(convar: Convar, raw: unknown): string | null {
   if (convar.type === 'bool') {
@@ -287,6 +290,11 @@ export function createMockApi(): FntuneApi {
     };
   }
 
+  function tweakList(): Tweak[] {
+    const active = new Set(demo.journal.filter((j) => j.status === 'active' && j.key.startsWith('tweak:')).map((j) => j.key));
+    return tweakDefs.map((t) => ({ ...t, active: active.has(`tweak:${t.id}`) }));
+  }
+
   function snapshot(): Bootstrap {
     const active = demo.journal.find((j) => j.key === 'rust-cfg' && j.status === 'active');
     return {
@@ -297,6 +305,7 @@ export function createMockApi(): FntuneApi {
         gpu: 'NVIDIA GeForce RTX 4070 (демо)',
         vramMb: 12288,
         ramGb: 32,
+        plan: 'Сбалансированная (демо)',
         demoHost: false,
       },
       rust: rustInfo(),
@@ -313,6 +322,8 @@ export function createMockApi(): FntuneApi {
       hash: 'demo',
       resetDetected: Boolean(active && lastRestore !== null),
       suggestedProfile: 'balanced',
+      tweaks: tweakList(),
+      tweaksAvailable: true,
       version: '0.1.0-demo',
     };
   }
@@ -478,25 +489,82 @@ export function createMockApi(): FntuneApi {
       });
     },
     async rollback(target) {
-      let active = demo.journal.filter((j) => j.status === 'active' && j.key === 'rust-cfg');
-      if (target.id) active = active.filter((j) => j.id === target.id);
+      const isTweak = (j: JournalEntry) => j.key.startsWith('tweak:');
+      if (target.id) {
+        const entry = demo.journal.find((j) => j.id === target.id && j.status === 'active');
+        if (!entry) return { ok: false, message: 'Изменение уже возвращено или не найдено.' };
+        entry.status = 'reverted';
+        entry.revertedAt = Date.now();
+        entry.updatedAt = Date.now();
+        if (!isTweak(entry)) {
+          const step = entry.undo[0] as unknown as { values?: Record<string, string> } | undefined;
+          demo.values = step && step.values ? { ...step.values } : defaultValues();
+          demo.state.lastApplied = null;
+          lastRestore = { ...demo.values };
+        }
+        persist();
+        return {
+          ok: true,
+          message: `Возвращено: ${entry.title}.`,
+          state: structuredClone(demo.state),
+          journal: structuredClone(demo.journal),
+        };
+      }
+      let active = demo.journal.filter((j) => j.status === 'active');
       if (!target.all) active = active.slice(0, 1);
       if (!active.length) return { ok: false, message: 'Нет активных изменений для возврата.' };
-      const step = active[0].undo[0] as unknown as { values?: Record<string, string> } | undefined;
-      if (step && step.values) demo.values = { ...step.values };
-      else demo.values = defaultValues();
+      const cfgEntries = active.filter((j) => !isTweak(j));
+      if (cfgEntries.length) {
+        const step = cfgEntries[0].undo[0] as unknown as { values?: Record<string, string> } | undefined;
+        demo.values = step && step.values ? { ...step.values } : defaultValues();
+        demo.state.lastApplied = null;
+        lastRestore = { ...demo.values };
+      }
       for (const entry of active) {
         entry.status = 'reverted';
         entry.revertedAt = Date.now();
         entry.updatedAt = Date.now();
       }
-      demo.state.lastApplied = null;
-      lastRestore = { ...demo.values };
       persist();
       return {
         ok: true,
-        message: 'client.cfg возвращён к исходному состоянию (демо).',
+        message: target.all ? `Все изменения возвращены: ${active.length}.` : active.length === 1 ? `Возвращено: ${active[0].title}.` : 'client.cfg возвращён к исходному состоянию (демо).',
         state: structuredClone(demo.state),
+        journal: structuredClone(demo.journal),
+      };
+    },
+    async applyTweaks(ids, source = 'windows') {
+      const changed: string[] = [];
+      const skipped: string[] = [];
+      for (const id of ids) {
+        const def = tweakDefs.find((t) => t.id === id);
+        if (!def) continue;
+        const key = `tweak:${id}`;
+        if (demo.journal.some((j) => j.key === key && j.status === 'active')) {
+          skipped.push(id);
+          continue;
+        }
+        const now = Date.now();
+        demo.journal.unshift({
+          id: `demo-${now}-${Math.random().toString(36).slice(2, 7)}`,
+          key,
+          timestamp: now,
+          updatedAt: now,
+          title: `${def.group === 'boost' ? 'Разгон' : 'Windows'} · ${def.title}`,
+          subtitle: def.short,
+          status: 'active',
+          details: [`${def.what} ${def.effect}`, `Риск: ${def.riskText}`],
+          changes: [],
+          meta: { source, group: def.group, risk: def.risk },
+          undo: [{ type: 'mock' }],
+        });
+        changed.push(id);
+      }
+      persist();
+      if (!changed.length && !skipped.length) return { ok: true, message: 'Выбранные настройки уже активны.', journal: structuredClone(demo.journal) };
+      return {
+        ok: true,
+        message: `Применено настроек: ${changed.length}${skipped.length ? `. Уже были активны: ${skipped.length}` : ''}. (Демо-режим: Windows не изменён.)`,
         journal: structuredClone(demo.journal),
       };
     },

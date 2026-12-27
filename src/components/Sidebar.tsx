@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Gauge,
   History,
   LayoutDashboard,
   Layers,
@@ -11,12 +12,13 @@ import {
 import type { Bootstrap, PageId, UpdaterStatus } from '../types';
 import { cx } from './ui';
 
-const NAV: { id: PageId; label: string; hint: string; icon: typeof LayoutDashboard }[] = [
-  { id: 'overview', label: 'Обзор', hint: 'ПК, Rust и текущие настройки', icon: LayoutDashboard },
-  { id: 'graphics', label: 'Графика Rust', hint: 'Профили и параметры client.cfg', icon: SlidersHorizontal },
-  { id: 'builds', label: 'Сборки', hint: 'Настройки ютуберов и импорт .cfg', icon: Layers },
-  { id: 'launch', label: 'Запуск', hint: 'Параметры запуска Steam', icon: Terminal },
-  { id: 'history', label: 'История', hint: 'Откат изменений', icon: History },
+const NAV: { id: PageId; label: string; hint: string; icon: typeof LayoutDashboard; section: string }[] = [
+  { id: 'overview', label: 'Обзор', hint: 'ПК, Rust и текущие настройки', icon: LayoutDashboard, section: 'Rust' },
+  { id: 'graphics', label: 'Графика Rust', hint: 'Профили и параметры client.cfg', icon: SlidersHorizontal, section: 'Rust' },
+  { id: 'builds', label: 'Сборки', hint: 'Настройки ютуберов и импорт .cfg', icon: Layers, section: 'Rust' },
+  { id: 'launch', label: 'Запуск', hint: 'Параметры запуска Steam', icon: Terminal, section: 'Rust' },
+  { id: 'windows', label: 'Windows', hint: 'Оптимизация Windows и разгон с рисками', icon: Gauge, section: 'Система' },
+  { id: 'history', label: 'История', hint: 'Откат изменений', icon: History, section: 'Система' },
 ];
 
 export function BrandMark({ size = 38 }: { size?: number }) {
@@ -113,25 +115,27 @@ export function Sidebar({
       </button>
 
       <nav className="nav" aria-label="Разделы">
-        <span className="nav-caption">Rust</span>
-        {NAV.map((item) => {
+        {NAV.map((item, index) => {
           const Icon = item.icon;
           const active = page === item.id;
+          const showCaption = index === 0 || NAV[index - 1].section !== item.section;
           return (
-            <button
-              key={item.id}
-              type="button"
-              className={cx('nav-item', active && 'is-active')}
-              onClick={() => onNavigate(item.id)}
-              title={item.hint}
-              aria-current={active ? 'page' : undefined}
-            >
-              <span className="nav-icon">
-                <Icon size={19} strokeWidth={active ? 2.3 : 1.9} />
-              </span>
-              <span className="nav-label">{item.label}</span>
-              {item.id === 'history' && activeCount > 0 ? <span className="nav-badge">{activeCount}</span> : null}
-            </button>
+            <div key={item.id} className="nav-group">
+              {showCaption ? <span className="nav-caption">{item.section}</span> : null}
+              <button
+                type="button"
+                className={cx('nav-item', active && 'is-active')}
+                onClick={() => onNavigate(item.id)}
+                title={item.hint}
+                aria-current={active ? 'page' : undefined}
+              >
+                <span className="nav-icon">
+                  <Icon size={19} strokeWidth={active ? 2.3 : 1.9} />
+                </span>
+                <span className="nav-label">{item.label}</span>
+                {item.id === 'history' && activeCount > 0 ? <span className="nav-badge">{activeCount}</span> : null}
+              </button>
+            </div>
           );
         })}
       </nav>

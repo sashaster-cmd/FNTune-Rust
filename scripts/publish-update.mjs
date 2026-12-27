@@ -2,7 +2,12 @@
 // Запуск: GITHUB_TOKEN=<токен> node scripts/publish-update.mjs
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+
+function gitBlobSha(buf) {
+  return crypto.createHash('sha1').update(`blob ${buf.length}\0`).update(buf).digest('hex');
+}
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const owner = 'sashaster-cmd';
@@ -87,7 +92,7 @@ async function uploadSources() {
   let existingSha = refRes.ok && refRes.data && refRes.data.object ? refRes.data.object.sha : null;
   let baseTree = null;
   let parents = [];
-  let existingFiles = new Set();
+  const existingBlobs = new Map();
 
   // Пустой репозиторий: GitHub не даёт создать дерево, пока нет первого коммита.
   if (!existingSha) {
@@ -113,15 +118,17 @@ async function uploadSources() {
     }
     const tree = await api(`${apiBase}/repos/${owner}/${repo}/git/trees/${existingSha}?recursive=1`);
     if (tree.ok && Array.isArray(tree.data.tree)) {
-      existingFiles = new Set(tree.data.tree.filter((t) => t.type === 'blob').map((t) => t.path));
-      existingFiles.delete('README.md');
+      for (const t of tree.data.tree) {
+        if (t.type === 'blob') existingBlobs.set(t.path, t.sha);
+      }
     }
   }
 
   const treeEntries = [];
   for (const f of files) {
-    if (existingFiles.has(f.relPath)) continue;
     const buf = fs.readFileSync(f.full);
+    // Файл не менялся с прошлой загрузки — пропускаем.
+    if (existingBlobs.get(f.relPath) === gitBlobSha(buf)) continue;
     const isBinary = buf.includes(0);
     if (isBinary) {
       const blob = await api(`${apiBase}/repos/${owner}/${repo}/git/blobs`, {
@@ -136,7 +143,7 @@ async function uploadSources() {
     }
   }
   if (treeEntries.length === 0) {
-    console.log('Исходники уже в репозитории.');
+    console.log('Исходники не изменились.');
     return;
   }
   const treeRes = await api(`${apiBase}/repos/${owner}/${repo}/git/trees`, {

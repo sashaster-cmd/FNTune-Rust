@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('fntune', {
   applySettings: (input) => ipcRenderer.invoke('rust:apply-settings', input),
   importCfg: (text) => ipcRenderer.invoke('rust:import-cfg', text),
   rollback: (target) => ipcRenderer.invoke('rust:rollback', target),
+  applyTweaks: (ids, source) => ipcRenderer.invoke('win:apply-tweaks', ids, source),
   backupNow: () => ipcRenderer.invoke('rust:backup'),
   listBackups: () => ipcRenderer.invoke('rust:list-backups'),
   openCfgFolder: () => ipcRenderer.invoke('rust:open-cfg'),

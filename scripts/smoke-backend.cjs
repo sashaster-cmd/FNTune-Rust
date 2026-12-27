@@ -65,8 +65,59 @@ const { store } = require('../electron/lib/store.cjs');
 const { RustApp } = require('../electron/lib/rust-actions.cjs');
 const { ClientCfg } = require('../electron/lib/rust-cfg.cjs');
 const { RustLocator } = require('../electron/lib/rust-path.cjs');
+const { WinTweaks, ULTIMATE_GUID, HIGH_PERFORMANCE_GUID, POWER, TWEAKS } = require('../electron/lib/win-tweaks.cjs');
 
 const app = new RustApp(store, { version: '0.1.0-test' });
+
+// Виртуальные reg.exe и powercfg для проверки применения и отката без Windows.
+function makeFakeWindows() {
+  const reg = new Map();
+  const schemes = new Set(['aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee']);
+  const powerValues = new Map();
+  const state = { active: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' };
+  const run = async (cmd, args = []) => {
+    const ok = (stdout = '') => ({ ok: true, code: 0, stdout, stderr: '' });
+    const fail = (stderr = 'error') => ({ ok: false, code: 1, stdout: '', stderr });
+    if (cmd === 'reg.exe') {
+      const [op, full, , name, , type, , data] = args;
+      const mapKey = `${full}\\${name}`;
+      if (op === 'query') {
+        const hit = reg.get(mapKey);
+        return hit ? ok(`\r\n${full}\r\n    ${name}    ${hit.type}    ${hit.value}\r\n\r\n`) : fail('ERROR: not found');
+      }
+      if (op === 'add') {
+        reg.set(mapKey, { value: String(data), type: type || 'REG_DWORD' });
+        return ok();
+      }
+      if (op === 'delete') {
+        reg.delete(mapKey);
+        return ok();
+      }
+      return fail('unknown reg op');
+    }
+    if (cmd === 'powercfg') {
+      const [op, a, b, c, d] = args;
+      if (op === '/getactivescheme') return ok(`Power Scheme GUID: ${state.active}  (Balanced)\r\n`);
+      if (op === '/list') return ok([...schemes].map((g) => `Power Scheme GUID: ${g}  (Scheme)`).join('\r\n'));
+      if (op === '/duplicatescheme') {
+        schemes.add(String(a).toLowerCase());
+        return ok();
+      }
+      if (op === '/setactive') {
+        if (a !== 'SCHEME_CURRENT') state.active = String(a).toLowerCase();
+        return ok();
+      }
+      if (op === '/q') return ok(`    Current AC Power Setting Index: 0x0000000${powerValues.get(`${b}:${c}`) ?? 5}\r\n`);
+      if (op === '/setacvalueindex') {
+        powerValues.set(`${b}:${c}`, parseInt(String(d), 16));
+        return ok();
+      }
+      return fail('unknown powercfg op');
+    }
+    return fail(`unexpected command ${cmd}`);
+  };
+  return { run, reg, schemes, powerValues, state };
+}
 
 const results = [];
 async function check(name, fn) {
@@ -172,40 +223,40 @@ async function check(name, fn) {
     assert.equal(boot.system.demoHost, true);
   });
 
-  await check('running Rust blocks apply and rollback, file stays untouched', () => {
+  await check('running Rust blocks apply and rollback, file stays untouched', async () => {
     fs.writeFileSync(cfgPath, ORIGINAL.replace('graphics.shadowmode "4"', 'graphics.shadowmode "2"'));
     const before = fs.readFileSync(cfgPath, 'utf8');
     process.env.FNTUNE_RUST_RUNNING = '1';
     const res = app.applyProfile('balanced');
     assert.equal(res.ok, false);
     assert.match(res.message, /запущен/i);
-    const rb = app.rollback({});
+    const rb = await app.rollback({});
     assert.equal(rb.ok, false);
     assert.equal(fs.readFileSync(cfgPath, 'utf8'), before);
     process.env.FNTUNE_RUST_RUNNING = '0';
   });
 
-  await check('rollback: restores the original client.cfg byte for byte', () => {
-    const rb = app.rollback({});
+  await check('rollback: restores the original client.cfg byte for byte', async () => {
+    const rb = await app.rollback({});
     assert.equal(rb.ok, true, rb.message);
     assert.equal(fs.readFileSync(cfgPath, 'utf8'), ORIGINAL);
     assert.equal(store.getActive('rust-cfg'), undefined);
     assert.equal(store.loadState().lastApplied, null);
   });
 
-  await check('applyBuild + rollback: youtuber build applies and reverts', () => {
+  await check('applyBuild + rollback: youtuber build applies and reverts', async () => {
     const res = app.applyBuild('posty');
     assert.equal(res.ok, true, res.message);
     const text = fs.readFileSync(cfgPath, 'utf8');
     assert.ok(text.includes('graphics.vsync "0"'));
     assert.ok(text.includes('effects.maxgibs "0"'));
     assert.ok(text.includes('graphicssettings.pixellightcount "0"'));
-    const rb = app.rollback({});
+    const rb = await app.rollback({});
     assert.equal(rb.ok, true, rb.message);
     assert.equal(fs.readFileSync(cfgPath, 'utf8'), ORIGINAL);
   });
 
-  await check('applySettings: ignores unknown keys, rejects invalid values', () => {
+  await check('applySettings: ignores unknown keys, rejects invalid values', async () => {
     const bad = app.applySettings({
       settings: { 'graphics.drawdistance': '99999' },
       title: 'Плохой тест',
@@ -226,12 +277,12 @@ async function check(name, fn) {
     assert.ok(text.includes('graphics.shadowmode "2"'));
     assert.ok(!text.includes('my.evil.key'));
     assert.ok(text.includes('graphics.drawdistance "2500"'));
-    const rb = app.rollback({});
+    const rb = await app.rollback({});
     assert.equal(rb.ok, true);
     assert.equal(fs.readFileSync(cfgPath, 'utf8'), ORIGINAL);
   });
 
-  await check('import client.cfg: accepts whitelisted keys, drops unknown ones', () => {
+  await check('import client.cfg: accepts whitelisted keys, drops unknown ones', async () => {
     const foreign = 'graphics.shadowmode "1"\nmetadata.evil "x"\ngraphics.fov "75"\naudio.musicvolume "0"\n';
     const preview = app.previewImport(foreign);
     assert.equal(preview.ok, true);
@@ -244,7 +295,7 @@ async function check(name, fn) {
     assert.ok(text.includes('graphics.shadowmode "1"'));
     assert.ok(!text.includes('metadata.evil'));
     assert.ok(text.includes('graphics.fov "90"'));
-    app.rollback({});
+    await app.rollback({});
   });
 
   await check('backupNow writes a backup that can be restored from journal', () => {
@@ -265,6 +316,90 @@ async function check(name, fn) {
     assert.equal(boot.rust.cfgPath, otherCfg);
     assert.equal(boot.rust.cfgExists, true);
     assert.equal(boot.rust.manualCfg, true);
+  });
+
+  await check('tweaks catalog: unique ids, two groups, risk levels, no cheat-like entries', () => {
+    const ids = new Set();
+    for (const t of TWEAKS) {
+      assert.ok(!ids.has(t.id), `дубликат ${t.id}`);
+      ids.add(t.id);
+      assert.ok(['opt', 'boost'].includes(t.group));
+      assert.ok(['low', 'medium', 'high'].includes(t.risk));
+      assert.ok(t.title && t.what && t.effect && t.riskText && t.short);
+    }
+    assert.ok(TWEAKS.filter((t) => t.group === 'opt').length >= 5);
+    assert.ok(TWEAKS.filter((t) => t.group === 'boost').length >= 4);
+    assert.ok(TWEAKS.some((t) => t.risk === 'high'), 'должен быть хотя бы один пункт с высоким риском');
+  });
+
+  await check('windows tweaks: registry opt tweaks apply and revert via journal', async () => {
+    const fake = makeFakeWindows();
+    const win = new WinTweaks(store, { run: fake.run, platform: 'win32' });
+    const res = await win.applyTweaks(['priority', 'gamedvr', 'gamemode'], 'windows');
+    assert.equal(res.ok, true, res.message);
+    assert.equal(fake.reg.get('HKLM\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl\\Win32PrioritySeparation').value, '38');
+    assert.equal(fake.reg.get('HKCU\\System\\GameConfigStore\\GameDVR_Enabled').value, '0');
+    assert.equal(fake.reg.get('HKCU\\Software\\Microsoft\\GameBar\\AutoGameModeEnabled').value, '1');
+    const entries = store.loadJournal().filter((j) => j.status === 'active' && j.key.startsWith('tweak:'));
+    assert.equal(entries.length, 3);
+    assert.ok(entries.every((e) => e.details.some((d) => /Риск:/.test(d))));
+    for (const entry of entries) {
+      const rb = await win.undoEntry(entry);
+      assert.equal(rb.ok, true);
+    }
+    assert.equal(fake.reg.has('HKLM\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl\\Win32PrioritySeparation'), false);
+    assert.equal(fake.reg.has('HKCU\\System\\GameConfigStore\\GameDVR_Enabled'), false);
+  });
+
+  await check('windows tweaks: power plan and CPU min state apply, then rollback restores previous', async () => {
+    const fake = makeFakeWindows();
+    const win = new WinTweaks(store, { run: fake.run, platform: 'win32' });
+    const res = await win.applyTweaks(['ultimate_power', 'cpu_min_100', 'pcie_aspm_off'], 'boost');
+    assert.equal(res.ok, true, res.message);
+    assert.equal(fake.state.active, ULTIMATE_GUID);
+    assert.equal(fake.powerValues.get(`${POWER.cpuMin.subgroup}:${POWER.cpuMin.setting}`), 100);
+    assert.equal(fake.powerValues.get(`${POWER.pcie.subgroup}:${POWER.pcie.setting}`), 0);
+    const entries = store.loadJournal().filter((j) => j.status === 'active' && j.key.startsWith('tweak:'));
+    assert.equal(entries.length, 3);
+    assert.ok(entries.every((e) => e.meta.group === 'boost'));
+    for (const entry of entries) await win.undoEntry(entry);
+    assert.equal(fake.state.active, 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+    assert.equal(fake.powerValues.get(`${POWER.cpuMin.subgroup}:${POWER.cpuMin.setting}`), 5);
+    assert.equal(fake.powerValues.get(`${POWER.pcie.subgroup}:${POWER.pcie.setting}`), 5);
+    assert.equal(store.loadJournal().filter((j) => j.status === 'active' && j.key.startsWith('tweak:')).length, 0);
+  });
+
+  await check('windows tweaks: high performance plan and fullscreen flag need Rust path', async () => {
+    const fake = makeFakeWindows();
+    const win = new WinTweaks(store, { run: fake.run, platform: 'win32' });
+    const bad = await win.applyTweaks(['fullscreen_opt'], 'windows');
+    assert.equal(bad.ok, false);
+    assert.match(bad.message, /RustClient\.exe/i);
+    const res = await win.applyTweaks(['fullscreen_opt', 'power_profile'], 'windows', { exePath: 'D:\\Steam\\Rust\\RustClient.exe' });
+    assert.equal(res.ok, true, res.message);
+    assert.equal(fake.reg.get('HKCU\\Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers\\D:\\Steam\\Rust\\RustClient.exe').value, '~ DISABLEDXMAXIMIZEDWINDOWEDMODE');
+    assert.equal(fake.state.active, HIGH_PERFORMANCE_GUID);
+    for (const entry of store.loadJournal().filter((j) => j.status === 'active' && j.key.startsWith('tweak:'))) await win.undoEntry(entry);
+    assert.equal(fake.reg.has('HKCU\\Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers\\D:\\Steam\\Rust\\RustClient.exe'), false);
+    assert.equal(fake.state.active, 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+  });
+
+  await check('windows tweaks: unavailable on non-Windows; rollback({all}) handles tweaks and cfg together', async () => {
+    const linux = new WinTweaks(store, { run: async () => ({ ok: false, code: 1, stdout: '', stderr: 'no' }), platform: 'linux' });
+    const res = await linux.applyTweaks(['priority'], 'windows');
+    assert.equal(res.ok, false);
+    assert.match(res.failed[0].error, /только на Windows/i);
+
+    const fake = makeFakeWindows();
+    const win = new WinTweaks(store, { run: fake.run, platform: 'win32' });
+    const winApp = new RustApp(store, { winTweaks: win, version: '0.1.0-test' });
+    assert.equal((await winApp.applyTweaks(['priority'])).ok, true);
+    assert.equal(winApp.applyProfile('low').ok, true);
+    const rb = await winApp.rollback({ all: true });
+    assert.equal(rb.ok, true, rb.message);
+    assert.equal(fake.reg.has('HKLM\\SYSTEM\\CurrentControlSet\\Control\\PriorityControl\\Win32PrioritySeparation'), false);
+    assert.equal(fs.readFileSync(cfgPath, 'utf8'), ORIGINAL);
+    assert.equal(store.loadJournal().filter((j) => j.status === 'active').length, 0);
   });
 
   const failed = results.filter((r) => r.startsWith('FAIL'));

@@ -56,6 +56,17 @@ async function getSystemInfo() {
     }
   }
 
+  let plan = '';
+  if (platform === 'win32') {
+    try {
+      const out = execFileSync('powercfg', ['/getactivescheme'], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+      const m = /\(([^()]+)\)/.exec(String(out));
+      plan = m ? m[1].trim() : '';
+    } catch {
+      plan = '';
+    }
+  }
+
   return {
     platform,
     os: osName,
@@ -63,6 +74,7 @@ async function getSystemInfo() {
     gpu: gpu || (platform === 'win32' ? 'Видеокарта не определена' : 'Демо-видеокарта (не Windows)'),
     vramMb,
     ramGb,
+    plan,
     demoHost: platform !== 'win32',
   };
 }

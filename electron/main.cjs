@@ -58,6 +58,7 @@ function registerIpc() {
   ipcMain.handle('rust:apply-settings', (_e, input) => actions.applySettings(input || {}));
   ipcMain.handle('rust:import-cfg', (_e, text) => actions.applyImport(String(text || '')));
   ipcMain.handle('rust:rollback', (_e, target) => actions.rollback(target || {}));
+  ipcMain.handle('win:apply-tweaks', (_e, ids, source) => actions.applyTweaks(Array.isArray(ids) ? ids : [], String(source || 'windows')));
   ipcMain.handle('rust:backup', () => actions.backupNow());
   ipcMain.handle('rust:list-backups', () => store.listBackups());
 

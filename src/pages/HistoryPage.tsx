@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { History, RotateCcw, ShieldCheck } from 'lucide-react';
+import { History, RotateCcw, ShieldCheck, Zap } from 'lucide-react';
 import type { PageProps } from './types';
 import { api, formatTime } from '../lib/api';
 import { Badge, PageHeader, Spinner, cx } from '../components/ui';
@@ -16,14 +16,14 @@ export function HistoryPage({ boot, refresh, notify }: PageProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const active = journal.filter((j) => j.status === 'active');
 
-  const rollback = async (id: string | null) => {
-    if (rust.running) {
+  const rollback = async (target: { id?: string; all?: boolean }, needsClosedRust = false) => {
+    if (needsClosedRust && rust.running) {
       notify('error', 'Rust запущен. Закрой игру, потом возвращай настройки.');
       return;
     }
-    setBusy(id || 'all');
+    setBusy(target.id || 'all');
     try {
-      const res = await api.rollback(id ? { id } : { all: true });
+      const res = await api.rollback(target);
       notify(res.ok ? 'ok' : 'error', res.message);
       if (res.ok) await refresh();
     } catch (error) {
@@ -38,10 +38,10 @@ export function HistoryPage({ boot, refresh, notify }: PageProps) {
       <PageHeader
         eyebrow="Журнал"
         title="История изменений"
-        description="Каждое применение client.cfg записывается сюда. Возврат восстанавливает файл из резервной копии, сделанной перед первым применением."
+        description="Каждое применение client.cfg и настроек Windows записывается сюда. Возврат восстанавливает файл из резервной копии или прежние значения реестра и схемы питания."
       >
         {active.length > 1 ? (
-          <button type="button" className="btn btn-primary" onClick={() => rollback(null)} disabled={busy !== null}>
+          <button type="button" className="btn btn-primary" onClick={() => void rollback({ all: true }, true)} disabled={busy !== null}>
             {busy === 'all' ? <Spinner /> : <RotateCcw size={16} />} Вернуть всё
           </button>
         ) : null}
@@ -52,7 +52,7 @@ export function HistoryPage({ boot, refresh, notify }: PageProps) {
           <div className="rempty">
             <History size={26} />
             <h3>Пока пусто</h3>
-            <p className="rmuted">Примени профиль, сборку или свои настройки на странице «Графика Rust» — здесь появится запись с кнопкой «Вернуть».</p>
+            <p className="rmuted">Примени профиль, сборку или настройки Windows — здесь появится запись с кнопкой «Вернуть».</p>
           </div>
         </section>
       ) : null}
@@ -68,6 +68,11 @@ export function HistoryPage({ boot, refresh, notify }: PageProps) {
                   <span className="rmuted">{entry.subtitle}</span>
                 </div>
                 <div className="rbadges">
+                  {entry.key.startsWith('tweak:') ? (
+                    <Badge tone={entry.meta?.group === 'boost' ? 'danger' : 'violet'}>
+                      <Zap size={12} /> {entry.meta?.group === 'boost' ? 'разгон' : 'Windows'}
+                    </Badge>
+                  ) : null}
                   <Badge tone={isActive ? 'accent' : 'neutral'}>{isActive ? 'активно' : 'возвращено'}</Badge>
                 </div>
               </div>
@@ -115,11 +120,19 @@ export function HistoryPage({ boot, refresh, notify }: PageProps) {
 
               {isActive ? (
                 <div className="rrow rwrap">
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => rollback(entry.id)} disabled={busy !== null || rust.running}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => void rollback({ id: entry.id }, entry.key === 'rust-cfg')}
+                    disabled={busy !== null || (rust.running && entry.key === 'rust-cfg')}
+                  >
                     {busy === entry.id ? <Spinner size={14} /> : <RotateCcw size={15} />} Вернуть
                   </button>
                   <span className="rmuted rsource">
-                    <ShieldCheck size={13} /> Бэкап: {entry.undo?.[0]?.backupPath ? entry.undo[0].backupPath.split(/[\\/]/).pop() : '—'}
+                    <ShieldCheck size={13} />
+                    {entry.key === 'rust-cfg'
+                      ? `Бэкап: ${entry.undo?.[0]?.backupPath ? entry.undo[0].backupPath.split(/[\\/]/).pop() : '—'}`
+                      : 'Вернёт прежние значения реестра или схемы питания.'}
                   </span>
                 </div>
               ) : null}
@@ -128,8 +141,8 @@ export function HistoryPage({ boot, refresh, notify }: PageProps) {
         })}
       </div>
 
-      {rust.running && active.length ? (
-        <p className="rwarn-text">Rust запущен — откат недоступен, пока игра открыта.</p>
+      {rust.running && active.some((j) => j.key === 'rust-cfg') ? (
+        <p className="rwarn-text">Rust запущен — откат client.cfg недоступен, пока игра открыта. Настройки Windows вернуть можно.</p>
       ) : null}
     </div>
   );

@@ -8,6 +8,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import { GraphicsPage } from './pages/GraphicsPage';
 import { BuildsPage } from './pages/BuildsPage';
 import { LaunchPage } from './pages/LaunchPage';
+import { WindowsPage } from './pages/WindowsPage';
 import { HistoryPage } from './pages/HistoryPage';
 import type { NotifyKind, PageProps } from './pages/types';
 
@@ -16,6 +17,7 @@ const PAGE_TITLES: Record<PageId, string> = {
   graphics: 'Графика Rust',
   builds: 'Сборки ютуберов',
   launch: 'Параметры запуска',
+  windows: 'Windows и разгон',
   history: 'История',
 };
 
@@ -160,6 +162,9 @@ export default function App() {
       break;
     case 'launch':
       content = <LaunchPage {...pageProps} />;
+      break;
+    case 'windows':
+      content = <WindowsPage {...pageProps} />;
       break;
     case 'history':
       content = <HistoryPage {...pageProps} />;
