@@ -45,6 +45,35 @@ function send(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
 }
 
+let watchTimer = null;
+function startSettingsWatch() {
+  if (watchTimer) return;
+  let wasReset = false;
+  try {
+    const first = actions.watchStatus();
+    wasReset = first.enabled && first.status === 'reset';
+  } catch {
+    wasReset = false;
+  }
+  watchTimer = setInterval(() => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try {
+      const w = actions.watchStatus();
+      const isReset = w.enabled && w.status === 'reset' && w.drifted.length > 0;
+      if (isReset && !wasReset) {
+        send('app:event', {
+          type: 'watch',
+          kind: 'warning',
+          text: `Сторож настроек: слетело параметров — ${w.drifted.length}. Открой «Обзор», чтобы вернуть настройки.`,
+        });
+      }
+      wasReset = isReset;
+    } catch {
+      // ignore
+    }
+  }, 30000);
+}
+
 function registerIpc() {
   ipcMain.handle('app:bootstrap', () => actions.bootstrap());
   ipcMain.handle('state:save', (_e, patch) => actions.saveState(patch));
@@ -59,6 +88,13 @@ function registerIpc() {
   ipcMain.handle('rust:import-cfg', (_e, text) => actions.applyImport(String(text || '')));
   ipcMain.handle('rust:rollback', (_e, target) => actions.rollback(target || {}));
   ipcMain.handle('win:apply-tweaks', (_e, ids, source) => actions.applyTweaks(Array.isArray(ids) ? ids : [], String(source || 'windows')));
+  ipcMain.handle('lab:start', (_e, input) => actions.labStart(input || {}));
+  ipcMain.handle('lab:apply', (_e, id) => actions.labApply(String(id || '')));
+  ipcMain.handle('lab:record', (_e, id, input) => actions.labRecord(String(id || ''), input || {}));
+  ipcMain.handle('lab:keep', (_e, id, which) => actions.labKeep(String(id || ''), String(which || '')));
+  ipcMain.handle('lab:cancel', (_e, id) => actions.labCancel(String(id || '')));
+  ipcMain.handle('watch:status', () => actions.watchStatus());
+  ipcMain.handle('watch:fix', () => actions.watchFix());
   ipcMain.handle('rust:backup', () => actions.backupNow());
   ipcMain.handle('rust:list-backups', () => store.listBackups());
 
@@ -114,6 +150,7 @@ if (!gotLock) {
     createMainWindow();
     updater.setup({ channel: 'latest', isDev, notify: send });
     updater.startAutoCheck(15000);
+    startSettingsWatch();
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
     });

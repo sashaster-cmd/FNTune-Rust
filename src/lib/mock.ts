@@ -8,12 +8,17 @@ import type {
   Flag,
   ImportPreview,
   JournalEntry,
+  LabExperiment,
+  LabRun,
+  LabVariant,
   LaunchPreset,
   Profile,
   Tweak,
   FntuneApi,
   PreviewResult,
   UpdaterStatus,
+  WatchDrift,
+  WatchStatus,
 } from '../types';
 import convarsRaw from '../../shared/convars.json';
 import profilesRaw from '../../shared/profiles.json';
@@ -226,7 +231,7 @@ function defaultState(): AppState {
   return {
     rust: { cfgPath: 'C:\\SteamLibrary\\steamapps\\common\\Rust\\cfg\\client.cfg', steamDir: 'C:\\Program Files (x86)\\Steam' },
     launchOptions: '+fps.limit 141',
-    settings: { confirm: true, keepBackups: 20 },
+    settings: { confirm: true, keepBackups: 20, watch: true },
     lastApplied: null,
   };
 }
@@ -235,6 +240,7 @@ interface DemoStore {
   values: Record<string, string>;
   state: AppState;
   journal: JournalEntry[];
+  lab: LabExperiment[];
 }
 
 function loadDemoStore(): DemoStore {
@@ -246,12 +252,13 @@ function loadDemoStore(): DemoStore {
         values: { ...defaultValues(), ...(parsed.values || {}) },
         state: { ...defaultState(), ...(parsed.state || {}) },
         journal: Array.isArray(parsed.journal) ? parsed.journal : [],
+        lab: Array.isArray(parsed.lab) ? parsed.lab : [],
       };
     }
   } catch {
     // localStorage недоступен — работаем в памяти
   }
-  return { values: defaultValues(), state: defaultState(), journal: [] };
+  return { values: defaultValues(), state: defaultState(), journal: [], lab: [] };
 }
 
 export function createMockApi(): FntuneApi {
@@ -295,6 +302,91 @@ export function createMockApi(): FntuneApi {
     return tweakDefs.map((t) => ({ ...t, active: active.has(`tweak:${t.id}`) }));
   }
 
+  function watchStatus(): WatchStatus {
+    const enabled = demo.state.settings.watch !== false;
+    const base: WatchStatus = {
+      enabled,
+      status: 'idle',
+      title: '',
+      subtitle: '',
+      appliedAt: null,
+      checkedAt: Date.now(),
+      drifted: [],
+      total: 0,
+      rustRunning: false,
+      cfgMissing: false,
+    };
+    const active = demo.journal.find((j) => j.key === 'rust-cfg' && j.status === 'active');
+    if (!active) return base;
+    const changes = active.changes || [];
+    base.title = active.title;
+    base.subtitle = active.subtitle;
+    base.appliedAt = active.updatedAt || active.timestamp || null;
+    base.total = changes.length;
+    if (!changes.length) return { ...base, status: enabled ? 'ok' : 'off' };
+    const drifted: WatchDrift[] = changes
+      .filter((c) => demo.values[c.key] !== c.to)
+      .map((c) => ({
+        key: c.key,
+        label: c.label || c.key,
+        expected: c.to,
+        now: Object.prototype.hasOwnProperty.call(demo.values, c.key) ? demo.values[c.key] : null,
+        added: c.added,
+      }));
+    if (!enabled) return { ...base, status: 'off', drifted };
+    return { ...base, status: drifted.length ? 'reset' : 'ok', drifted };
+  }
+
+  function variantInfo(variantId: string): { variant: LabVariant; settings: Record<string, string>; subtitle: string; meta: Record<string, unknown> } | null {
+    const text = String(variantId || '');
+    const sep = text.indexOf(':');
+    if (sep <= 0) return null;
+    const kind = text.slice(0, sep);
+    const id = text.slice(sep + 1);
+    if (kind === 'profile') {
+      const p = profiles.find((x) => x.id === id);
+      if (!p) return null;
+      return {
+        variant: { kind: 'profile', id: p.id, name: p.name, sub: p.gpu || '' },
+        settings: p.settings,
+        subtitle: p.name,
+        meta: { profileId: p.id },
+      };
+    }
+    if (kind === 'build') {
+      const b = builds.find((x) => x.id === id);
+      if (!b) return null;
+      return {
+        variant: { kind: 'build', id: b.id, name: `${b.author} · ${b.title}`, sub: b.pc || b.date || '' },
+        settings: b.settings,
+        subtitle: `${b.author} · ${b.title}`,
+        meta: { buildId: b.id },
+      };
+    }
+    return null;
+  }
+
+  function labNextStep(id: string, which: 'a' | 'b') {
+    const exp = demo.lab.find((e) => e.id === id);
+    if (!exp) return { ok: false, message: 'Эксперимент не найден.' } as ActionResult;
+    const variant = exp[which];
+    const info = variantInfo(`${variant.kind}:${variant.id}`);
+    if (!info) return { ok: false, message: 'Вариант не найден в каталоге.' } as ActionResult;
+    const label = which.toUpperCase();
+    const res = applyChanges({
+      changes: info.settings,
+      title: `Лаборатория A/B · вариант ${label} «${variant.name}»`,
+      subtitle: info.subtitle,
+      details: [`Эксперимент A/B, вариант ${label}: «${variant.name}».`],
+      meta: { ...info.meta, source: 'lab', experimentId: exp.id },
+    });
+    if (!res.ok) return res;
+    exp.applied = which;
+    exp.updatedAt = Date.now();
+    persist();
+    return res;
+  }
+
   function snapshot(): Bootstrap {
     const active = demo.journal.find((j) => j.key === 'rust-cfg' && j.status === 'active');
     return {
@@ -324,7 +416,9 @@ export function createMockApi(): FntuneApi {
       suggestedProfile: 'balanced',
       tweaks: tweakList(),
       tweaksAvailable: true,
-      version: '0.1.0-demo',
+      lab: structuredClone(demo.lab),
+      watch: watchStatus(),
+      version: '0.3.0-demo',
     };
   }
 
@@ -566,6 +660,143 @@ export function createMockApi(): FntuneApi {
         ok: true,
         message: `Применено настроек: ${changed.length}${skipped.length ? `. Уже были активны: ${skipped.length}` : ''}. (Демо-режим: Windows не изменён.)`,
         journal: structuredClone(demo.journal),
+      };
+    },
+    async labStart(aId, bId) {
+      if (demo.lab.some((e) => e.status === 'running')) return { ok: false, message: 'Сначала заверши или отмени текущий эксперимент.' };
+      const a = variantInfo(aId);
+      const b = variantInfo(bId);
+      if (!a || !b) return { ok: false, message: 'Вариант не найден. Выбери профиль или сборку из списка.' };
+      if (a.variant.kind === b.variant.kind && a.variant.id === b.variant.id) return { ok: false, message: 'Выбери два разных варианта.' };
+      const now = Date.now();
+      const exp: LabExperiment = {
+        id: `demo-lab-${now}-${Math.random().toString(36).slice(2, 7)}`,
+        createdAt: now,
+        updatedAt: now,
+        status: 'running',
+        step: 'a',
+        a: a.variant,
+        b: b.variant,
+        runs: { a: null, b: null },
+        applied: null,
+        verdict: null,
+        winner: null,
+        kept: null,
+        deltaPct: null,
+      };
+      demo.lab.unshift(exp);
+      persist();
+      return { ok: true, message: `Эксперимент начат: A — «${a.variant.name}», B — «${b.variant.name}». Примени A и сделай замер.` };
+    },
+    async labApply(id) {
+      const exp = demo.lab.find((e) => e.id === id);
+      if (!exp) return { ok: false, message: 'Эксперимент не найден.' };
+      if (exp.status !== 'running' || exp.step === 'done') return { ok: false, message: 'Эксперимент уже завершён.' };
+      const step = exp.step;
+      const res = labNextStep(id, step);
+      if (!res.ok) return res;
+      const label = step.toUpperCase();
+      return {
+        ...res,
+        message: `Вариант ${label} «${exp[step].name}» применён.${res.unchanged ? ' Значения уже совпадали. ' : ' '}Поиграй 10–15 минут в одном и том же месте и запиши средний FPS.`,
+      };
+    },
+    async labRecord(id, input) {
+      const exp = demo.lab.find((e) => e.id === id);
+      if (!exp) return { ok: false, message: 'Эксперимент не найден.' };
+      if (exp.status !== 'running' || exp.step === 'done') return { ok: false, message: 'Эксперимент уже завершён.' };
+      const avg = Number(input.avg);
+      if (!Number.isFinite(avg) || avg < 1 || avg > 2000) return { ok: false, message: 'Средний FPS должен быть числом от 1 до 2000.' };
+      let low: number | null = null;
+      const rawLow = input.low;
+      if (rawLow !== null && rawLow !== undefined && String(rawLow).trim() !== '') {
+        low = Number(rawLow);
+        if (!Number.isFinite(low) || low < 0 || low > 2000) return { ok: false, message: '1% низких кадров должен быть числом от 0 до 2000.' };
+        if (low > avg + 0.5) return { ok: false, message: '1% низких кадров не может быть больше среднего FPS.' };
+      }
+      const step = exp.step;
+      const run: LabRun = { avg: Math.round(avg * 10) / 10, low: low === null ? null : Math.round(low * 10) / 10, note: (input.note || '').trim().slice(0, 300), at: Date.now() };
+      exp.runs[step] = run;
+      exp.updatedAt = Date.now();
+      if (step === 'a') {
+        exp.step = 'b';
+        persist();
+        return { ok: true, message: `Замер A записан: ${run.avg} FPS. Теперь примени вариант B и повтори замер в том же месте.` };
+      }
+      const deltaPct = Math.round(((exp.runs.b!.avg - exp.runs.a!.avg) / exp.runs.a!.avg) * 1000) / 10;
+      const same = Math.abs(deltaPct) < 3;
+      exp.step = 'done';
+      exp.status = 'done';
+      exp.deltaPct = deltaPct;
+      exp.verdict = same ? 'same' : deltaPct > 0 ? 'b' : 'a';
+      exp.winner = same ? null : deltaPct > 0 ? 'b' : 'a';
+      if (exp.winner && exp.winner === exp.applied) exp.kept = exp.winner;
+      persist();
+      const better = same ? `Разница ${Math.abs(deltaPct)}% — в пределах погрешности (меньше 3%).` : `Вариант ${exp.verdict.toUpperCase()} лучше на ${Math.abs(deltaPct)}% по среднему FPS.`;
+      return { ok: true, message: `Замер B записан: ${run.avg} FPS. ${better}` };
+    },
+    async labKeep(id, which) {
+      const exp = demo.lab.find((e) => e.id === id);
+      if (!exp) return { ok: false, message: 'Эксперимент не найден.' };
+      if (exp.status !== 'done') return { ok: false, message: 'Эксперимент ещё не завершён.' };
+      if (exp.applied !== which) {
+        const res = labNextStep(id, which);
+        if (!res.ok) return res;
+      }
+      exp.kept = which;
+      exp.updatedAt = Date.now();
+      persist();
+      return { ok: true, message: `Оставлен вариант ${which.toUpperCase()}: «${exp[which].name}».` };
+    },
+    async labCancel(id) {
+      const exp = demo.lab.find((e) => e.id === id);
+      if (!exp) return { ok: false, message: 'Эксперимент не найден.' };
+      if (exp.status !== 'running') return { ok: false, message: 'Эксперимент уже завершён.' };
+      exp.status = 'cancelled';
+      exp.updatedAt = Date.now();
+      persist();
+      return { ok: true, message: 'Эксперимент отменён. Настройки остались как были — откатить их можно в «Истории».' };
+    },
+    async watchStatus() {
+      return watchStatus();
+    },
+    async watchFix() {
+      const active = demo.journal.find((j) => j.key === 'rust-cfg' && j.status === 'active');
+      if (!active) return { ok: false, message: 'Сейчас нет активных правок FNTune — возвращать нечего.' };
+      const changes: Record<string, string> = {};
+      for (const c of active.changes || []) changes[c.key] = c.to;
+      const count = Object.keys(changes).length;
+      if (!count) return { ok: false, message: 'В активной правке нет параметров для возврата.' };
+      const prev = {
+        id: active.id,
+        title: active.title,
+        subtitle: active.subtitle,
+        details: [...(active.details || [])],
+        meta: { ...(active.meta || {}) },
+        changes: structuredClone(active.changes || []),
+      };
+      const res = applyChanges({
+        changes,
+        title: 'Сторож настроек · вернуть настройки',
+        subtitle: `${active.title} · ${count} параметров`,
+        details: ['Сторож заметил, что игра или Steam сбросили часть настроек. FNTune вернул прежние значения из белого списка. FOV, чувствительность и бинды не тронуты.'],
+        meta: { ...prev.meta, source: 'watch' },
+      });
+      if (!res.ok) return res;
+      if (!res.unchanged) {
+        const entry = demo.journal.find((j) => j.id === prev.id);
+        if (entry) {
+          entry.changes = prev.changes;
+          entry.title = prev.title;
+          entry.subtitle = prev.subtitle;
+          entry.details = [...prev.details, `Сторож вернул настройки: параметров — ${res.diff ? res.diff.length : count}.`];
+          entry.meta = { ...prev.meta, source: 'watch', watchedAt: Date.now() };
+        }
+        persist();
+      }
+      return {
+        ...res,
+        message: res.unchanged ? 'Сторож: настройки уже на месте.' : `Сторож вернул настройки: параметров — ${res.diff ? res.diff.length : count}.`,
       };
     },
     async backupNow() {

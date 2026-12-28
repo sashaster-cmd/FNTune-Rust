@@ -5,7 +5,7 @@ const { stateDir, backupsDir, ensureDir, readJson, writeJson } = require('./path
 const DEFAULT_STATE = {
   rust: { cfgPath: '', steamDir: '' },
   launchOptions: '+fps.limit 141',
-  settings: { confirm: true, keepBackups: 20 },
+  settings: { confirm: true, keepBackups: 20, watch: true },
   lastApplied: null,
 };
 
@@ -26,6 +26,10 @@ class Store {
 
   journalFile() {
     return path.join(stateDir(), 'journal.json');
+  }
+
+  labFile() {
+    return path.join(stateDir(), 'lab.json');
   }
 
   loadState() {
@@ -56,6 +60,17 @@ class Store {
   saveJournal(list) {
     ensureDir(stateDir());
     writeJson(this.journalFile(), list);
+    return list;
+  }
+
+  loadLab() {
+    const list = readJson(this.labFile(), []);
+    return Array.isArray(list) ? list : [];
+  }
+
+  saveLab(list) {
+    ensureDir(stateDir());
+    writeJson(this.labFile(), list);
     return list;
   }
 

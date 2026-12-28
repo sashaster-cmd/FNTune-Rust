@@ -1,4 +1,4 @@
-export type PageId = 'overview' | 'graphics' | 'builds' | 'launch' | 'windows' | 'history';
+export type PageId = 'overview' | 'graphics' | 'builds' | 'lab' | 'launch' | 'windows' | 'history';
 export type Branch = 'unity' | 'new-engine' | 'both';
 export type Goal = 'fps' | 'balanced' | 'visibility' | 'quality';
 export type NotifyKind = 'ok' | 'error' | 'info' | 'warning';
@@ -129,8 +129,59 @@ export interface JournalEntry {
 export interface AppState {
   rust: { cfgPath: string; steamDir: string };
   launchOptions: string;
-  settings: { confirm: boolean; keepBackups: number };
+  settings: { confirm: boolean; keepBackups: number; watch: boolean };
   lastApplied: { hash: string; at: number; profileId?: string | null } | null;
+}
+
+export interface LabVariant {
+  kind: 'profile' | 'build';
+  id: string;
+  name: string;
+  sub: string;
+}
+
+export interface LabRun {
+  avg: number;
+  low: number | null;
+  note: string;
+  at: number;
+}
+
+export interface LabExperiment {
+  id: string;
+  createdAt: number;
+  updatedAt: number;
+  status: 'running' | 'done' | 'cancelled';
+  step: 'a' | 'b' | 'done';
+  a: LabVariant;
+  b: LabVariant;
+  runs: { a: LabRun | null; b: LabRun | null };
+  applied: 'a' | 'b' | null;
+  verdict: 'a' | 'b' | 'same' | null;
+  winner: 'a' | 'b' | null;
+  kept: 'a' | 'b' | null;
+  deltaPct: number | null;
+}
+
+export interface WatchDrift {
+  key: string;
+  label: string;
+  expected: string;
+  now: string | null;
+  added?: boolean;
+}
+
+export interface WatchStatus {
+  enabled: boolean;
+  status: 'idle' | 'off' | 'ok' | 'reset';
+  title: string;
+  subtitle: string;
+  appliedAt: number | null;
+  checkedAt: number;
+  drifted: WatchDrift[];
+  total: number;
+  rustRunning: boolean;
+  cfgMissing: boolean;
 }
 
 export interface Bootstrap {
@@ -151,6 +202,8 @@ export interface Bootstrap {
   suggestedProfile: string;
   tweaks: Tweak[];
   tweaksAvailable: boolean;
+  lab: LabExperiment[];
+  watch: WatchStatus;
   version: string;
 }
 
@@ -204,6 +257,13 @@ export interface FntuneApi {
   importCfg(text: string): Promise<ActionResult>;
   rollback(target: { id?: string; all?: boolean; key?: string }): Promise<ActionResult>;
   applyTweaks(ids: string[], source?: string): Promise<ActionResult>;
+  labStart(aId: string, bId: string): Promise<ActionResult>;
+  labApply(id: string): Promise<ActionResult>;
+  labRecord(id: string, input: { avg: number | string; low?: number | string | null; note?: string }): Promise<ActionResult>;
+  labKeep(id: string, which: 'a' | 'b'): Promise<ActionResult>;
+  labCancel(id: string): Promise<ActionResult>;
+  watchStatus(): Promise<WatchStatus>;
+  watchFix(): Promise<ActionResult>;
   backupNow(): Promise<ActionResult>;
   listBackups(): Promise<unknown[]>;
   openCfgFolder(): Promise<ActionResult>;

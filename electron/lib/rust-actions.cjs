@@ -4,6 +4,8 @@ const systemLib = require('./system.cjs');
 const { RustLocator } = require('./rust-path.cjs');
 const { CfgService, ClientCfg, hashText } = require('./rust-cfg.cjs');
 const { WinTweaks } = require('./win-tweaks.cjs');
+const { RustLab } = require('./rust-lab.cjs');
+const { SettingsWatch } = require('./settings-watch.cjs');
 
 const BRANCH_LABEL = { unity: 'обычный Rust (Unity)', 'new-engine': 'бета new-engine' };
 
@@ -14,6 +16,8 @@ class RustApp {
     this.locator = options.locator || new RustLocator();
     this.cfg = new CfgService(store);
     this.winTweaks = options.winTweaks || new WinTweaks(store, options.winOptions || {});
+    this.lab = options.lab || new RustLab(store);
+    this.watch = new SettingsWatch(store, this.cfg);
     this.version = options.version || '0.1.0';
   }
 
@@ -244,6 +248,143 @@ class RustApp {
     return this.winTweaks.applyTweaks(ids, source, { exePath: rust.exePath });
   }
 
+  resolveLabVariant(variantId) {
+    const text = String(variantId || '');
+    const sep = text.indexOf(':');
+    if (sep <= 0) return null;
+    const kind = text.slice(0, sep);
+    const id = text.slice(sep + 1);
+    if (kind === 'profile') {
+      const profile = catalog.PROFILES.find((p) => p.id === id);
+      if (!profile) return null;
+      return { kind: 'profile', id: profile.id, name: profile.name, sub: profile.gpu || BRANCH_LABEL[profile.branch] || profile.branch };
+    }
+    if (kind === 'build') {
+      const build = catalog.BUILDS.find((b) => b.id === id);
+      if (!build) return null;
+      return { kind: 'build', id: build.id, name: `${build.author} · ${build.title}`, sub: build.pc || build.date || '' };
+    }
+    return null;
+  }
+
+  labVariantDef(variant, exp, label) {
+    const prefix = `Лаборатория A/B · вариант ${label} «${variant.name}»`;
+    if (variant.kind === 'profile') {
+      const profile = catalog.PROFILES.find((p) => p.id === variant.id);
+      if (!profile) return null;
+      return {
+        settings: profile.settings,
+        title: prefix,
+        subtitle: `${profile.name} · ${BRANCH_LABEL[profile.branch] || profile.branch}`,
+        meta: { profileId: profile.id, source: 'lab', experimentId: exp.id },
+        details: [`Эксперимент A/B, вариант ${label}: профиль «${profile.name}».`, ...profile.notes],
+        profileId: profile.id,
+      };
+    }
+    const build = catalog.BUILDS.find((b) => b.id === variant.id);
+    if (!build) return null;
+    return {
+      settings: build.settings,
+      title: prefix,
+      subtitle: `${build.author} · ${build.title} · ${build.date}`,
+      meta: { buildId: build.id, source: 'lab', experimentId: exp.id },
+      details: [`Эксперимент A/B, вариант ${label}: сборка «${build.author} — ${build.title}».`, build.note],
+      profileId: null,
+    };
+  }
+
+  labStart(input = {}) {
+    const a = this.resolveLabVariant(input.aId);
+    const b = this.resolveLabVariant(input.bId);
+    if (!a || !b) return { ok: false, message: 'Вариант не найден. Выбери профиль или сборку из списка.' };
+    const res = this.lab.create({ a, b });
+    return res.ok ? { ok: true, message: res.message, lab: this.lab.list() } : res;
+  }
+
+  labApply(id) {
+    const exp = this.lab.find(id);
+    if (!exp) return { ok: false, message: 'Эксперимент не найден.' };
+    if (exp.status !== 'running' || exp.step === 'done') return { ok: false, message: 'Эксперимент уже завершён.' };
+    const step = exp.step;
+    const variant = exp[step];
+    const def = this.labVariantDef(variant, exp, step.toUpperCase());
+    if (!def) return { ok: false, message: 'Вариант не найден в каталоге.' };
+    const res = this.applyChanges({ ...def, changes: def.settings });
+    if (!res.ok) return res;
+    this.lab.setApplied(id, step);
+    const already = res.unchanged ? ' Значения уже совпадали. ' : ' ';
+    return {
+      ...res,
+      message: `Вариант ${step.toUpperCase()} «${variant.name}» применён.${already}Поиграй 10–15 минут в одном и том же месте и запиши средний FPS.`,
+    };
+  }
+
+  labRecord(id, input) {
+    return this.lab.record(id, input || {});
+  }
+
+  labKeep(id, which) {
+    const exp = this.lab.find(id);
+    if (!exp) return { ok: false, message: 'Эксперимент не найден.' };
+    if (exp.status !== 'done') return { ok: false, message: 'Эксперимент ещё не завершён.' };
+    if (which !== 'a' && which !== 'b') return { ok: false, message: 'Выбери вариант A или B.' };
+    const variant = exp[which];
+    if (exp.applied !== which) {
+      const def = this.labVariantDef(variant, exp, which.toUpperCase());
+      if (!def) return { ok: false, message: 'Вариант не найден в каталоге.' };
+      const res = this.applyChanges({ ...def, changes: def.settings });
+      if (!res.ok) return res;
+      this.lab.setApplied(id, which);
+    }
+    const res = this.lab.keep(id, which);
+    return res.ok ? { ...res, message: `Оставлен вариант ${which.toUpperCase()}: «${variant.name}».` } : res;
+  }
+
+  labCancel(id) {
+    return this.lab.cancel(id);
+  }
+
+  watchStatus() {
+    return this.watch.status();
+  }
+
+  watchFix() {
+    const active = this.store.getActive('rust-cfg');
+    if (!active) return { ok: false, message: 'Сейчас нет активных правок FNTune — возвращать нечего.' };
+    const changes = this.watch.expectedChanges();
+    const count = Object.keys(changes).length;
+    if (!count) return { ok: false, message: 'В активной правке нет параметров для возврата.' };
+    const res = this.applyChanges({
+      changes,
+      title: 'Сторож настроек · вернуть настройки',
+      subtitle: `${active.title} · ${count} параметров`,
+      meta: { ...(active.meta || {}), source: 'watch' },
+      details: ['Сторож заметил, что игра или Steam сбросили часть настроек. FNTune вернул прежние значения из белого списка. FOV, чувствительность и бинды не тронуты.'],
+      profileId: active.meta && active.meta.profileId ? active.meta.profileId : null,
+    });
+    if (!res.ok) return res;
+    if (!res.unchanged) {
+      // Сохраняем полный список параметров за активной правкой: сторож должен следить за всеми, а не только за возвращёнными.
+      const journal = this.store.loadJournal();
+      const entry = journal.find((j) => j.id === active.id);
+      if (entry) {
+        entry.changes = active.changes;
+        entry.title = active.title;
+        entry.subtitle = active.subtitle;
+        entry.details = [
+          ...(active.details || []),
+          `Сторож вернул настройки: параметров — ${res.diff ? res.diff.length : count} (${new Date().toLocaleString('ru-RU')}).`,
+        ];
+        entry.meta = { ...(active.meta || {}), source: 'watch', watchedAt: Date.now() };
+        this.store.saveJournal(journal);
+      }
+    }
+    return {
+      ...res,
+      message: res.unchanged ? 'Сторож: настройки уже на месте.' : `Сторож вернул настройки: параметров — ${res.diff ? res.diff.length : count}.`,
+    };
+  }
+
   backupNow() {
     const state = this.store.loadState();
     const rust = this.locator.detect(state.rust);
@@ -270,6 +411,7 @@ class RustApp {
       hash = rd.hash || '';
     }
     const active = this.store.getActive('rust-cfg');
+    const watch = this.watch.status();
     const resetDetected = Boolean(active && state.lastApplied && state.lastApplied.hash && hash && state.lastApplied.hash !== hash);
     return {
       system,
@@ -289,6 +431,8 @@ class RustApp {
       suggestedProfile: catalog.suggestProfile({ gpu: system.gpu, vramMb: system.vramMb, branch: rust.branch }),
       tweaks: this.winTweaks.listWithState(),
       tweaksAvailable: this.winTweaks.available(),
+      lab: this.lab.list(),
+      watch,
       version: this.version,
     };
   }

@@ -7,6 +7,7 @@ import { Spinner, cx } from './components/ui';
 import { OverviewPage } from './pages/OverviewPage';
 import { GraphicsPage } from './pages/GraphicsPage';
 import { BuildsPage } from './pages/BuildsPage';
+import { LabPage } from './pages/LabPage';
 import { LaunchPage } from './pages/LaunchPage';
 import { WindowsPage } from './pages/WindowsPage';
 import { HistoryPage } from './pages/HistoryPage';
@@ -16,6 +17,7 @@ const PAGE_TITLES: Record<PageId, string> = {
   overview: 'Обзор',
   graphics: 'Графика Rust',
   builds: 'Сборки ютуберов',
+  lab: 'Лаборатория A/B',
   launch: 'Параметры запуска',
   windows: 'Windows и разгон',
   history: 'История',
@@ -122,6 +124,21 @@ export default function App() {
     scrollRef.current?.scrollTo({ top: 0 });
   }, [page]);
 
+  useEffect(() => {
+    const onFocus = () => {
+      void refresh();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [refresh]);
+
   const navigate = useCallback((next: PageId) => setPage(next), []);
 
   if (fatal) {
@@ -159,6 +176,9 @@ export default function App() {
       break;
     case 'builds':
       content = <BuildsPage {...pageProps} />;
+      break;
+    case 'lab':
+      content = <LabPage {...pageProps} />;
       break;
     case 'launch':
       content = <LaunchPage {...pageProps} />;

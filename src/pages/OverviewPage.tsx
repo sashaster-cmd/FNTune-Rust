@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Cpu, FolderOpen, Gamepad2, HardDrive, RefreshCw, Save, ShieldCheck, Sparkles } from 'lucide-react';
+import { AlertTriangle, BellRing, Cpu, FolderOpen, Gamepad2, HardDrive, RefreshCw, Save, ShieldCheck, Sparkles } from 'lucide-react';
 import type { PageProps } from './types';
-import { api, BRANCH_LABEL, GOAL_LABEL } from '../lib/api';
-import { Badge, PageHeader, Spinner } from '../components/ui';
+import { api, BRANCH_LABEL, formatTime, GOAL_LABEL } from '../lib/api';
+import { Badge, PageHeader, Spinner, cx } from '../components/ui';
 
 const KEY_PREVIEW = [
   'graphics.shadowmode',
@@ -28,7 +28,7 @@ function valueText(key: string, value: string | undefined, labels: Map<string, s
 }
 
 export function OverviewPage({ boot, isDemo, updateState, flushState, refresh, navigate, notify }: PageProps) {
-  const { system, rust, values, profiles, convars, suggestedProfile, resetDetected } = boot;
+  const { system, rust, values, profiles, convars, suggestedProfile, watch } = boot;
   const [manualPath, setManualPath] = useState(boot.state.rust.cfgPath || '');
   const [busy, setBusy] = useState<string | null>(null);
   const labels = useMemo(() => new Map(convars.map((c) => [c.key, c.label])), [convars]);
@@ -43,6 +43,18 @@ export function OverviewPage({ boot, isDemo, updateState, flushState, refresh, n
       await refresh();
     } catch (error) {
       notify('error', error instanceof Error ? error.message : 'Неизвестная ошибка');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const toggleWatch = async (enabled: boolean) => {
+    updateState({ settings: { ...boot.state.settings, watch: enabled } });
+    await flushState();
+    setBusy('watch-toggle');
+    try {
+      await refresh();
+      notify('info', enabled ? 'Сторож настроек включён.' : 'Сторож настроек выключен.');
     } finally {
       setBusy(null);
     }
@@ -65,24 +77,12 @@ export function OverviewPage({ boot, isDemo, updateState, flushState, refresh, n
       <PageHeader
         eyebrow="FNTune Rust"
         title="Обзор"
-        description="Что за ПК, где стоит Rust и что сейчас записано в client.cfg. Меняем только whitelisted-параметры, с бэкапом и откатом."
+        description="Что за ПК, где стоит Rust и что сейчас записано в client.cfg. Меняем только параметры из белого списка, с бэкапом и откатом."
       >
         <button type="button" className="btn btn-ghost" onClick={() => run('refresh', async () => { await refresh(); return { ok: true, message: 'Данные обновлены.' }; })} disabled={busy !== null}>
           {busy === 'refresh' ? <Spinner /> : <RefreshCw size={16} />} Обновить
         </button>
       </PageHeader>
-
-      {resetDetected ? (
-        <div className="rbanner rbanner-warn">
-          <div>
-            <strong>Rust перезаписал client.cfg после применения.</strong>
-            <p>Игра сохраняет настройки при выходе. Примени профиль снова — правки из истории останутся, бэкап исходного файла сохранится.</p>
-          </div>
-          <button type="button" className="btn btn-primary" onClick={() => navigate('graphics')}>
-            Применить снова
-          </button>
-        </div>
-      ) : null}
 
       {!rust.found || !rust.cfgExists ? (
         <div className="rcard rcard-warn">
@@ -184,6 +184,113 @@ export function OverviewPage({ boot, isDemo, updateState, flushState, refresh, n
             </div>
           </div>
         ) : null}
+      </section>
+
+      <section className={cx('rcard', watch.status === 'reset' && 'rcard-warn')}>
+        <div className="rcard-head">
+          <h3>
+            <BellRing size={18} /> Сторож настроек
+          </h3>
+          {watch.status === 'reset' ? (
+            <Badge tone="warn">слетело параметров: {watch.drifted.length}</Badge>
+          ) : watch.status === 'ok' ? (
+            <Badge tone="ok">всё на месте</Badge>
+          ) : watch.status === 'off' ? (
+            <Badge tone="neutral">выключен</Badge>
+          ) : (
+            <Badge tone="neutral">ждёт первой правки</Badge>
+          )}
+        </div>
+
+        {watch.status === 'idle' ? (
+          <p className="rmuted">
+            Пока нечего сторожить. Примени профиль, сборку или свои настройки — сторож запомнит значения и заметит, если игра или Steam их сбросят: например, после патча Rust или выбора другого пресета в меню игры.
+          </p>
+        ) : null}
+
+        {watch.status === 'ok' ? (
+          <p className="rmuted">
+            Слежу за настройками «{watch.title}»: параметров — {watch.total}. Сейчас все значения на месте. Проверено {formatTime(watch.checkedAt)}.
+          </p>
+        ) : null}
+
+        {watch.status === 'off' ? (
+          <p className="rmuted">
+            Сторож выключен.{' '}
+            {watch.drifted.length
+              ? `Сейчас отличается параметров: ${watch.drifted.length}. Включи галочку ниже, чтобы видеть, что именно слетело.`
+              : 'Включи галочку ниже, чтобы замечать сброс настроек после патчей и смены пресета в игре.'}
+          </p>
+        ) : null}
+
+        {watch.status === 'reset' ? (
+          <>
+            <p>
+              <strong>Игра или Steam сбросили часть настроек.</strong> Так бывает после патча Rust, выбора другого пресета в меню игры или если игра перезаписала client.cfg при выходе. Вернём прежние значения из белого списка — FOV, чувствительность и бинды не тронем.
+            </p>
+            {watch.title ? (
+              <p className="rmuted">
+                Активная правка: «{watch.title}»{watch.subtitle ? ` · ${watch.subtitle}` : ''}
+                {watch.appliedAt ? ` · применена ${formatTime(watch.appliedAt)}` : ''}.
+              </p>
+            ) : null}
+            {watch.cfgMissing ? (
+              <p className="rwarn-text">client.cfg не найден. Запусти Rust один раз и выйди из игры, потом нажми «Обновить».</p>
+            ) : (
+              <div className="rtable-wrap">
+                <table className="rtable">
+                  <thead>
+                    <tr>
+                      <th>Параметр</th>
+                      <th>Должно быть</th>
+                      <th>Сейчас</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {watch.drifted.map((d) => (
+                      <tr key={d.key}>
+                        <td>
+                          <span className="rtable-label">{d.label}</span>
+                          <span className="rmono rmuted">{d.key}</span>
+                        </td>
+                        <td className="rmono">{d.expected === 'True' ? 'вкл' : d.expected === 'False' ? 'выкл' : d.expected}</td>
+                        <td className="rmono rto">{d.now === null ? '— (нет)' : d.now === 'True' ? 'вкл' : d.now === 'False' ? 'выкл' : d.now}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="rrow rwrap">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => run('watch-fix', () => api.watchFix())}
+                disabled={busy !== null || rust.running || !rust.cfgExists}
+                title={rust.running ? 'Rust запущен — закрой игру' : undefined}
+              >
+                {busy === 'watch-fix' ? <Spinner /> : <BellRing size={16} />} Вернуть настройки ({watch.drifted.length})
+              </button>
+              {rust.running ? <span className="rwarn-text">Rust запущен — сначала закрой игру.</span> : null}
+              {!rust.running ? (
+                <button type="button" className="btn btn-ghost" onClick={() => navigate('history')}>
+                  История изменений
+                </button>
+              ) : null}
+            </div>
+            <div className="rhint">
+              <AlertTriangle size={16} />
+              <div>
+                Сторож вернёт только параметры из белого списка FNTune. Если ты сам менял настройки в меню игры, они не относятся к этой правке и останутся как есть.
+              </div>
+            </div>
+          </>
+        ) : null}
+
+        <label className="rcheck">
+          <input type="checkbox" checked={watch.enabled} onChange={(e) => void toggleWatch(e.target.checked)} disabled={busy !== null} />
+          <span>Следить за настройками client.cfg: проверка каждые 30 секунд и при возврате в окно приложения</span>
+        </label>
       </section>
 
       <section className="rcard rcard-honest">

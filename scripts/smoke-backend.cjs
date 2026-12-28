@@ -402,6 +402,135 @@ async function check(name, fn) {
     assert.equal(store.loadJournal().filter((j) => j.status === 'active').length, 0);
   });
 
+  await check('lab: rejects same/missing variants and cancels a running experiment', () => {
+    app.saveState({ rust: { cfgPath: '' } });
+    fs.writeFileSync(cfgPath, ORIGINAL);
+    assert.equal(app.labStart({ aId: 'profile:low', bId: 'profile:low' }).ok, false);
+    assert.equal(app.labStart({ aId: 'profile:nope', bId: 'build:posty' }).ok, false);
+    const started = app.labStart({ aId: 'profile:low', bId: 'profile:balanced' });
+    assert.equal(started.ok, true, started.message);
+    const running = started.lab.find((e) => e.status === 'running');
+    assert.ok(running);
+    assert.equal(app.labStart({ aId: 'profile:low', bId: 'build:posty' }).ok, false, 'второй эксперимент не должен стартовать');
+    const cancelled = app.labCancel(running.id);
+    assert.equal(cancelled.ok, true, cancelled.message);
+    assert.equal(app.lab.find(running.id).status, 'cancelled');
+    assert.equal(fs.readFileSync(cfgPath, 'utf8'), ORIGINAL);
+  });
+
+  await check('lab: applies A then B, checks FPS, picks winner and keeps the chosen variant', () => {
+    const started = app.labStart({ aId: 'profile:low', bId: 'build:posty' });
+    assert.equal(started.ok, true, started.message);
+    const exp = started.lab.find((e) => e.status === 'running');
+    assert.equal(exp.step, 'a');
+
+    const resA = app.labApply(exp.id);
+    assert.equal(resA.ok, true, resA.message);
+    assert.ok(fs.readFileSync(cfgPath, 'utf8').includes('graphics.drawdistance \"1500\"'));
+    assert.equal(app.lab.find(exp.id).applied, 'a');
+
+    assert.equal(app.labRecord(exp.id, { avg: 0 }).ok, false, 'нулевой FPS не принимается');
+    assert.equal(app.labRecord(exp.id, { avg: 100, low: 120 }).ok, false, '1% low больше среднего не принимается');
+    const recA = app.labRecord(exp.id, { avg: 100, low: 60, note: 'лес, 20 минут' });
+    assert.equal(recA.ok, true, recA.message);
+    assert.equal(recA.experiment.step, 'b');
+
+    process.env.FNTUNE_RUST_RUNNING = '1';
+    assert.equal(app.labApply(exp.id).ok, false, 'при запущенном Rust вариант не применяется');
+    process.env.FNTUNE_RUST_RUNNING = '0';
+
+    const resB = app.labApply(exp.id);
+    assert.equal(resB.ok, true, resB.message);
+    assert.ok(fs.readFileSync(cfgPath, 'utf8').includes('graphics.vsync \"0\"'));
+    const recB = app.labRecord(exp.id, { avg: 110, low: 70 });
+    assert.equal(recB.ok, true, recB.message);
+    assert.equal(recB.experiment.step, 'done');
+    assert.equal(recB.experiment.verdict, 'b');
+    assert.equal(recB.experiment.winner, 'b');
+    assert.equal(recB.experiment.kept, 'b', 'победитель B уже применён и остаётся');
+    assert.equal(recB.experiment.deltaPct, 10);
+
+    const keepA = app.labKeep(exp.id, 'a');
+    assert.equal(keepA.ok, true, keepA.message);
+    assert.ok(fs.readFileSync(cfgPath, 'utf8').includes('graphics.drawdistance \"1500\"'));
+    assert.equal(app.lab.find(exp.id).kept, 'a');
+
+    // ничья в пределах 3%
+    const tieStart = app.labStart({ aId: 'profile:low', bId: 'profile:balanced' });
+    const tie = tieStart.lab.find((e) => e.status === 'running');
+    assert.equal(app.labApply(tie.id).ok, true);
+    assert.equal(app.labRecord(tie.id, { avg: 100 }).ok, true);
+    assert.equal(app.labApply(tie.id).ok, true);
+    const tieRec = app.labRecord(tie.id, { avg: 102 });
+    assert.equal(tieRec.ok, true, tieRec.message);
+    assert.equal(tieRec.experiment.verdict, 'same');
+    assert.equal(tieRec.experiment.winner, null);
+    assert.equal(tieRec.experiment.kept, null, 'при ничьей выбор остаётся за пользователем');
+    assert.equal(app.labKeep(tie.id, 'b').ok, true);
+    assert.equal(app.lab.find(tie.id).kept, 'b');
+  });
+
+  await check('watch: detects reset after game rewrite, restores settings, respects the toggle', async () => {
+    const rbAll = await app.rollback({ all: true });
+    assert.equal(rbAll.ok, true, rbAll.message);
+    assert.equal(fs.readFileSync(cfgPath, 'utf8'), ORIGINAL);
+    assert.equal(app.watchStatus().status, 'idle');
+
+    assert.equal(app.applyProfile('low').ok, true);
+    let w = app.watchStatus();
+    assert.equal(w.status, 'ok');
+    assert.ok(w.total > 0);
+    assert.equal(w.drifted.length, 0);
+
+    // Игра или сброс пресета вернули одно значение
+    const patched = fs.readFileSync(cfgPath, 'utf8').replace('graphics.drawdistance \"1500\"', 'graphics.drawdistance \"2500\"');
+    fs.writeFileSync(cfgPath, patched);
+    w = app.watchStatus();
+    assert.equal(w.status, 'reset');
+    assert.ok(w.drifted.some((d) => d.key === 'graphics.drawdistance' && d.expected === '1500' && d.now === '2500'));
+    const boot = await app.bootstrap();
+    assert.equal(boot.watch.status, 'reset');
+    assert.equal(boot.resetDetected, true);
+
+    process.env.FNTUNE_RUST_RUNNING = '1';
+    const blocked = app.watchFix();
+    assert.equal(blocked.ok, false, 'при запущенном Rust сторож не пишет файл');
+    process.env.FNTUNE_RUST_RUNNING = '0';
+
+    const fixed = app.watchFix();
+    assert.equal(fixed.ok, true, fixed.message);
+    w = app.watchStatus();
+    assert.equal(w.status, 'ok');
+    assert.ok(fs.readFileSync(cfgPath, 'utf8').includes('graphics.drawdistance \"1500\"'));
+    assert.ok(fs.readFileSync(cfgPath, 'utf8').includes('input.sensitivity \"0.3\"'), 'чужие строки не трогаются');
+    const activeAfter = store.getActive('rust-cfg');
+    assert.equal(activeAfter.changes.length, w.total, 'сторож сохраняет весь список параметров после возврата');
+
+    // Второй сброс по другому параметру тоже должен ловиться
+    fs.writeFileSync(cfgPath, fs.readFileSync(cfgPath, 'utf8').replace('graphics.shadowmode \"1\"', 'graphics.shadowmode \"4\"'));
+    w = app.watchStatus();
+    assert.equal(w.status, 'reset');
+    assert.ok(w.drifted.some((d) => d.key === 'graphics.shadowmode' && d.expected === '1' && d.now === '4'));
+    assert.equal(app.watchFix().ok, true);
+    assert.equal(app.watchStatus().status, 'ok');
+    assert.equal(store.getActive('rust-cfg').changes.length, w.total);
+
+    // Выключенный сторож показывает off, но всё равно может вернуть по кнопке
+    fs.writeFileSync(cfgPath, fs.readFileSync(cfgPath, 'utf8').replace('graphics.drawdistance \"1500\"', 'graphics.drawdistance \"2500\"'));
+    app.saveState({ settings: { watch: false } });
+    w = app.watchStatus();
+    assert.equal(w.enabled, false);
+    assert.equal(w.status, 'off');
+    assert.ok(w.drifted.length >= 1);
+    assert.equal(app.watchFix().ok, true);
+    app.saveState({ settings: { watch: true } });
+    assert.equal(app.watchStatus().status, 'ok');
+
+    const rb = await app.rollback({ all: true });
+    assert.equal(rb.ok, true, rb.message);
+    assert.equal(fs.readFileSync(cfgPath, 'utf8'), ORIGINAL);
+  });
+
   const failed = results.filter((r) => r.startsWith('FAIL'));
   console.log(results.join('\n'));
   console.log(`\n${results.length - failed.length}/${results.length} checks passed.`);

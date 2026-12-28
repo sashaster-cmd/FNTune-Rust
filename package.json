@@ -1,6 +1,6 @@
 {
   "name": "fntune-rust",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "FNTune Rust — графика, профили, сборки и параметры запуска Rust для Windows",
   "main": "electron/main.cjs",
   "author": "FNTune",

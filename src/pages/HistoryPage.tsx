@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { History, RotateCcw, ShieldCheck, Zap } from 'lucide-react';
+import { BellRing, History, RotateCcw, ShieldCheck, Zap } from 'lucide-react';
 import type { PageProps } from './types';
 import { api, formatTime } from '../lib/api';
 import { Badge, PageHeader, Spinner, cx } from '../components/ui';
@@ -71,6 +71,16 @@ export function HistoryPage({ boot, refresh, notify }: PageProps) {
                   {entry.key.startsWith('tweak:') ? (
                     <Badge tone={entry.meta?.group === 'boost' ? 'danger' : 'violet'}>
                       <Zap size={12} /> {entry.meta?.group === 'boost' ? 'разгон' : 'Windows'}
+                    </Badge>
+                  ) : null}
+                  {entry.key === 'rust-cfg' && entry.meta?.source === 'lab' ? (
+                    <Badge tone="violet">
+                      <History size={12} /> лаборатория
+                    </Badge>
+                  ) : null}
+                  {entry.key === 'rust-cfg' && entry.meta?.source === 'watch' ? (
+                    <Badge tone="violet">
+                      <BellRing size={12} /> сторож
                     </Badge>
                   ) : null}
                   <Badge tone={isActive ? 'accent' : 'neutral'}>{isActive ? 'активно' : 'возвращено'}</Badge>

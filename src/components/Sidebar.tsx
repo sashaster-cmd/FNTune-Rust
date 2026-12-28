@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  FlaskConical,
   Gauge,
   History,
   LayoutDashboard,
@@ -16,6 +17,7 @@ const NAV: { id: PageId; label: string; hint: string; icon: typeof LayoutDashboa
   { id: 'overview', label: 'Обзор', hint: 'ПК, Rust и текущие настройки', icon: LayoutDashboard, section: 'Rust' },
   { id: 'graphics', label: 'Графика Rust', hint: 'Профили и параметры client.cfg', icon: SlidersHorizontal, section: 'Rust' },
   { id: 'builds', label: 'Сборки', hint: 'Настройки ютуберов и импорт .cfg', icon: Layers, section: 'Rust' },
+  { id: 'lab', label: 'Лаборатория', hint: 'Честный A/B-тест сборок на твоём ПК', icon: FlaskConical, section: 'Rust' },
   { id: 'launch', label: 'Запуск', hint: 'Параметры запуска Steam', icon: Terminal, section: 'Rust' },
   { id: 'windows', label: 'Windows', hint: 'Оптимизация Windows и разгон с рисками', icon: Gauge, section: 'Система' },
   { id: 'history', label: 'История', hint: 'Откат изменений', icon: History, section: 'Система' },
